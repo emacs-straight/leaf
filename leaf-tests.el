@@ -335,7 +335,96 @@ Example:
      (prog1 '*bbdb-custom*
        (leaf-handler-vc *bbdb-custom*
          (bbdb
-          (:url "https://git.savannah.nongnu.org/git/bbdb.git" :lisp-dir "lisp")))))))
+          (:url "https://git.savannah.nongnu.org/git/bbdb.git" :lisp-dir "lisp")))))
+
+    ;; `:rev' is extracted as the 3rd element (`:newest' -> nil, `:last-release' -> `:last-release', string -> string)
+    ((leaf bbdb
+       :vc (:url "https://git.savannah.nongnu.org/git/bbdb.git"
+            :lisp-dir "lisp"
+            :rev :newest))
+     (prog1 'bbdb
+       (leaf-handler-vc bbdb
+         (bbdb (:url "https://git.savannah.nongnu.org/git/bbdb.git" :lisp-dir "lisp") nil))))
+
+    ((leaf bbdb
+       :vc (:url "https://git.savannah.nongnu.org/git/bbdb.git"
+            :branch "main"
+            :vc-backend "Git"
+            :rev :last-release))
+     (prog1 'bbdb
+       (leaf-handler-vc bbdb
+         (bbdb (:url "https://git.savannah.nongnu.org/git/bbdb.git" :branch "main" :vc-backend Git) :last-release))))
+
+    ((leaf bbdb
+       :vc (:url "https://git.savannah.nongnu.org/git/bbdb.git"
+            :rev "v3.2"))
+     (prog1 'bbdb
+       (leaf-handler-vc bbdb
+         (bbdb (:url "https://git.savannah.nongnu.org/git/bbdb.git") "v3.2"))))
+
+    ;; URL string shorthand
+    ((leaf foo
+       :vc "https://github.com/user/foo.git")
+     (prog1 'foo
+       (leaf-handler-vc foo
+         (foo (:url "https://github.com/user/foo.git")))))
+
+    ;; t, symbol, and dotted-pair revision syntax
+    ((leaf magit :vc t)
+     (prog1 'magit
+       (leaf-handler-vc magit (magit))))
+
+    ((leaf foo :vc bar)
+     (prog1 'foo
+       (leaf-handler-vc foo (bar))))
+
+    ((leaf magit :vc (t . "v4.1.0"))
+     (prog1 'magit
+       (leaf-handler-vc magit (magit nil "v4.1.0"))))
+
+    ((leaf foo :vc (bar . :last-release))
+     (prog1 'foo
+       (leaf-handler-vc foo (bar nil :last-release))))
+
+    ;; nil disables `:vc'
+    ((leaf foo :vc nil)
+     (prog1 'foo))))
+
+(cort-deftest-with-macroexpand-let leaf/vc-prefer-last-release
+    ((leaf-vc-prefer-newest nil))
+  '(((leaf bbdb
+       :vc (:url "https://git.savannah.nongnu.org/git/bbdb.git"))
+     (prog1 'bbdb
+       (leaf-handler-vc bbdb
+         (bbdb (:url "https://git.savannah.nongnu.org/git/bbdb.git") :last-release))))
+
+    ((leaf magit :vc t)
+     (prog1 'magit
+       (leaf-handler-vc magit (magit nil :last-release))))
+
+    ((leaf bbdb
+       :vc (:url "https://git.savannah.nongnu.org/git/bbdb.git"
+            :rev :newest))
+     (prog1 'bbdb
+       (leaf-handler-vc bbdb
+         (bbdb (:url "https://git.savannah.nongnu.org/git/bbdb.git") nil))))))
+
+(if (fboundp 'package-vc-install)
+    (cort-deftest-with-macroexpand leaf/handler-vc
+      '(((leaf-handler-vc bbdb (bbdb (:url "https://example.com/bbdb.git") :last-release))
+         (progn
+           (leaf-safe-push 'bbdb package-selected-packages 'no-dup)
+           (unless (package-installed-p 'bbdb)
+             (package-vc-install '(bbdb :url "https://example.com/bbdb.git") :last-release))))
+
+        ((leaf-handler-vc magit (magit nil "v4.1.0"))
+         (progn
+           (leaf-safe-push 'magit package-selected-packages 'no-dup)
+           (unless (package-installed-p 'magit)
+             (package-vc-install 'magit "v4.1.0"))))))
+  (cort-deftest-with-macroexpand leaf/handler-vc
+    '(((leaf-handler-vc bbdb (bbdb (:url "https://example.com/bbdb.git") :last-release))
+       (display-warning 'leaf "In `bbdb' block, `:vc' requires Emacs 29.1 or later (`package-vc-install').")))))
 
 (cort-deftest-with-macroexpand leaf/doc
   '(
@@ -859,7 +948,76 @@ Example:
        (eval-after-load 'leaf-browser
          '(progn
             (require 'leaf-browser)
-            (leaf-browser-init)))))))
+            (leaf-browser-init)))))
+
+    ;; :any / :or waits for either feature
+    ((leaf my-py
+       :after (:any python python-ts-mode)
+       :config (my-py-init))
+     (prog1 'my-py
+       (eval-after-load 'python
+         '(progn
+            (my-py-init)))
+       (eval-after-load 'python-ts-mode
+         '(progn
+            (my-py-init)))))
+
+    ((leaf my-py
+       :after (:or python python-ts-mode)
+       :config (my-py-init))
+     (prog1 'my-py
+       (eval-after-load 'python
+         '(progn
+            (my-py-init)))
+       (eval-after-load 'python-ts-mode
+         '(progn
+            (my-py-init)))))
+
+    ;; combine AND and :any
+    ((leaf my-py
+       :after core (:any python python-ts-mode)
+       :config (my-py-init))
+     (prog1 'my-py
+       (eval-after-load 'python
+         '(eval-after-load 'core
+            '(progn
+               (my-py-init))))
+       (eval-after-load 'python-ts-mode
+         '(eval-after-load 'core
+            '(progn
+               (my-py-init))))))
+
+    ;; nested :any with :all / :and
+    ((leaf foo
+       :after (:any a (:all b c))
+       :config (foo-init))
+     (prog1 'foo
+       (eval-after-load 'a
+         '(progn
+            (foo-init)))
+       (eval-after-load 'c
+         '(eval-after-load 'b
+            '(progn
+               (foo-init))))))
+
+    ((leaf foo
+       :after (:any a (:and b c))
+       :config (foo-init))
+     (prog1 'foo
+       (eval-after-load 'a
+         '(progn
+            (foo-init)))
+       (eval-after-load 'c
+         '(eval-after-load 'b
+            '(progn
+               (foo-init))))))
+
+    ;; :after nil does not drop body
+    ((leaf foo
+       :after nil
+       :config (foo-init))
+     (prog1 'foo
+       (foo-init)))))
 
 (cort-deftest-with-macroexpand leaf/custom
   '(
@@ -983,6 +1141,88 @@ Example:
     ;;    (customize-set-variable 'to-disable2 nil "Customized with leaf in foo-package block")
     ;;    (customize-set-variable 'to-disable3 nil "Customized with leaf in foo-package block")))
     ))
+
+(if (fboundp 'setopt)
+    (cort-deftest-with-macroexpand leaf/setopt
+      '(
+        ;; cons-cell will be accepted
+        ((leaf foo-package
+           :setopt (foo-package-to-enable . t))
+         (prog1 'foo-package
+           (setopt foo-package-to-enable t)))
+
+        ;; multi cons-cell in list will be accepted
+        ((leaf foo-package
+           :setopt ((foo-package-to-enable   . t)
+                    (foo-package-to-disable  . nil)
+                    (foo-package-to-symbol   . 'symbol)
+                    (foo-package-to-function . #'ignore)
+                    (foo-package-to-lambda   . (lambda (elm) (message elm)))))
+         (prog1 'foo-package
+           (setopt foo-package-to-enable t)
+           (setopt foo-package-to-disable nil)
+           (setopt foo-package-to-symbol 'symbol)
+           (setopt foo-package-to-function #'ignore)
+           (setopt foo-package-to-lambda (lambda (elm) (message elm)))))
+
+        ;; distribution feature is supported
+        ((leaf foo-package
+           :setopt (((to-enable1 to-enable2) . t)
+                    ((to-disable1 to-disable2) . nil)))
+         (prog1 'foo-package
+           (setopt to-enable1 t)
+           (setopt to-enable2 t)
+           (setopt to-disable1 nil)
+           (setopt to-disable2 nil)))))
+  (cort-deftest-with-macroexpand leaf/setopt
+    '(
+      ;; cons-cell falls back to `customize-set-variable' on Emacs < 29
+      ((leaf foo-package
+         :setopt (foo-package-to-enable . t))
+       (prog1 'foo-package
+         (customize-set-variable 'foo-package-to-enable t "Customized with leaf in `foo-package' block")))
+
+      ;; multi cons-cell in list will be accepted
+      ((leaf foo-package
+         :setopt ((foo-package-to-enable   . t)
+                  (foo-package-to-disable  . nil)
+                  (foo-package-to-symbol   . 'symbol)
+                  (foo-package-to-function . #'ignore)
+                  (foo-package-to-lambda   . (lambda (elm) (message elm)))))
+       (prog1 'foo-package
+         (customize-set-variable 'foo-package-to-enable t "Customized with leaf in `foo-package' block")
+         (customize-set-variable 'foo-package-to-disable nil "Customized with leaf in `foo-package' block")
+         (customize-set-variable 'foo-package-to-symbol 'symbol "Customized with leaf in `foo-package' block")
+         (customize-set-variable 'foo-package-to-function #'ignore "Customized with leaf in `foo-package' block")
+         (customize-set-variable 'foo-package-to-lambda (lambda (elm) (message elm)) "Customized with leaf in `foo-package' block")))
+
+      ;; distribution feature is supported
+      ((leaf foo-package
+         :setopt (((to-enable1 to-enable2) . t)
+                  ((to-disable1 to-disable2) . nil)))
+       (prog1 'foo-package
+         (customize-set-variable 'to-enable1 t "Customized with leaf in `foo-package' block")
+         (customize-set-variable 'to-enable2 t "Customized with leaf in `foo-package' block")
+         (customize-set-variable 'to-disable1 nil "Customized with leaf in `foo-package' block")
+         (customize-set-variable 'to-disable2 nil "Customized with leaf in `foo-package' block"))))))
+
+(defvar leaf-test-setopt-log nil)
+(defcustom leaf-test-setopt-option 0
+  "Test option for `:setopt'."
+  :type 'integer
+  :group 'leaf
+  :set (lambda (sym val)
+         (push (cons sym val) leaf-test-setopt-log)
+         (set-default sym val)))
+
+(cort-deftest-with-equal leaf/setopt-runtime
+  '(((let ((leaf-test-setopt-log nil)
+           (leaf-test-setopt-option 0))
+       (leaf leaf-test-setopt
+         :setopt (leaf-test-setopt-option . 42))
+       (list (default-value 'leaf-test-setopt-option)
+             leaf-test-setopt-log))
+     '(42 ((leaf-test-setopt-option . 42))))))
 
 (cort-deftest-with-macroexpand leaf/custom-face
   '(
@@ -1365,6 +1605,103 @@ Example:
        (leaf-keys-bind-keymap (([remap isearch-forward] . projectile-command-map))
                               nil 'projectile)))))
 
+(cort-deftest-with-macroexpand leaf/repeat-map
+  '(
+    ;; Single repeat map with :exit and :continue-only
+    ((leaf winner
+       :repeat-map
+       (winner-repeat-map
+        ("u" . winner-undo)
+        ("r" . winner-redo)
+        :exit
+        ("q" . ignore)
+        :continue-only
+        ("l" . recenter-top-bottom)))
+     (prog1 'winner
+       (unless (fboundp 'winner-undo) (autoload #'winner-undo "winner" nil t))
+       (unless (fboundp 'winner-redo) (autoload #'winner-redo "winner" nil t))
+       (unless (fboundp 'ignore) (autoload #'ignore "winner" nil t))
+       (unless (fboundp 'recenter-top-bottom) (autoload #'recenter-top-bottom "winner" nil t))
+       (leaf-repeat-map winner-repeat-map
+         (("u" . winner-undo)
+          ("r" . winner-redo)
+          :exit
+          ("q" . ignore)
+          :continue-only
+          ("l" . recenter-top-bottom)))))
+
+    ;; Multiple repeat maps and keyword map name with :doc
+    ((leaf git-gutter
+       :repeat-map
+       ((:git-gutter-nav-repeat-map
+         :doc "Repeat map for git-gutter navigation."
+         ("n" . git-gutter:next-hunk)
+         ("p" . git-gutter:previous-hunk))
+        (git-gutter-stage-repeat-map
+         ("s" . git-gutter:stage-hunk)
+         :exit
+         ("r" . git-gutter:revert-hunk))))
+     (prog1 'git-gutter
+       (unless (fboundp 'git-gutter:next-hunk) (autoload #'git-gutter:next-hunk "git-gutter" nil t))
+       (unless (fboundp 'git-gutter:previous-hunk) (autoload #'git-gutter:previous-hunk "git-gutter" nil t))
+       (unless (fboundp 'git-gutter:stage-hunk) (autoload #'git-gutter:stage-hunk "git-gutter" nil t))
+       (unless (fboundp 'git-gutter:revert-hunk) (autoload #'git-gutter:revert-hunk "git-gutter" nil t))
+       (leaf-repeat-map git-gutter-nav-repeat-map
+         (:doc "Repeat map for git-gutter navigation."
+          ("n" . git-gutter:next-hunk)
+          ("p" . git-gutter:previous-hunk)))
+       (leaf-repeat-map git-gutter-stage-repeat-map
+         (("s" . git-gutter:stage-hunk)
+          :exit
+          ("r" . git-gutter:revert-hunk)))))
+
+    ;; `leaf-repeat-map' expansion
+    ((leaf-repeat-map winner-repeat-map
+       (:doc "Repeat map for winner."
+        ("u" . winner-undo)
+        :exit
+        ("q" . ignore)
+        :continue-only
+        ("l" . recenter-top-bottom)))
+     (progn
+       (defvar winner-repeat-map (make-sparse-keymap) "Repeat map for winner.")
+       (leaf-key "u" #'winner-undo 'winner-repeat-map)
+       (put 'winner-undo 'repeat-map 'winner-repeat-map)
+       (leaf-key "q" #'ignore 'winner-repeat-map)
+       (leaf-key "l" #'recenter-top-bottom 'winner-repeat-map)
+       (leaf-repeat--add-continue 'recenter-top-bottom 'winner-repeat-map)))))
+
+(defvar leaf-test-repeat-map)
+
+(cort-deftest-with-equal leaf/repeat-map-runtime
+  '(((unwind-protect
+         (let ((leaf-key-bindlist nil))
+           (makunbound 'leaf-test-repeat-map)
+           (put 'leaf-test-repeat-a 'repeat-map nil)
+           (put 'leaf-test-repeat-b 'repeat-map nil)
+           (put 'leaf-test-repeat-c 'repeat-continue nil)
+           (leaf leaf-test-repeat
+             :repeat-map
+             (leaf-test-repeat-map
+              ("a" . leaf-test-repeat-a)
+              :exit
+              ("b" . leaf-test-repeat-b)
+              :continue-only
+              ("c" . leaf-test-repeat-c)))
+           (list (keymapp leaf-test-repeat-map)
+                 (lookup-key leaf-test-repeat-map "a")
+                 (lookup-key leaf-test-repeat-map "b")
+                 (lookup-key leaf-test-repeat-map "c")
+                 (get 'leaf-test-repeat-a 'repeat-map)
+                 (get 'leaf-test-repeat-b 'repeat-map)
+                 (get 'leaf-test-repeat-c 'repeat-continue)))
+       (makunbound 'leaf-test-repeat-map)
+       (put 'leaf-test-repeat-a 'repeat-map nil)
+       (put 'leaf-test-repeat-b 'repeat-map nil)
+       (put 'leaf-test-repeat-c 'repeat-continue nil))
+     '(t leaf-test-repeat-a leaf-test-repeat-b leaf-test-repeat-c
+         leaf-test-repeat-map nil (leaf-test-repeat-map)))))
+
 (cort-deftest-with-macroexpand leaf/global-minor-mode
   '(
     ;; symbol will be accepted
@@ -1494,6 +1831,40 @@ Example:
      (prog1 'gnuplot
        (unless (fboundp 'gnuplot-mode) (autoload #'gnuplot-mode "gnuplot" nil t))
        (add-to-list 'auto-mode-alist '("\\.gp$" . gnuplot-mode))))))
+
+(cort-deftest-with-macroexpand leaf/mode-remap
+  '(
+    ;; symbol shorthand remaps to (leaf-mode-sym leaf--name)
+    ((leaf python-ts-mode
+       :mode-remap python-mode
+       :config (python-ts-setup))
+     (prog1 'python-ts-mode
+       (unless (fboundp 'python-ts-mode) (autoload #'python-ts-mode "python-ts-mode" nil t))
+       (add-to-list 'major-mode-remap-alist '(python-mode . python-ts-mode))
+       (eval-after-load 'python-ts-mode
+         '(progn
+            (python-ts-setup)))))
+
+    ;; dotted pairs and distribution
+    ((leaf treesit
+       :mode-remap
+       ((python-mode . python-ts-mode)
+        ((js-mode js2-mode) . js-ts-mode)))
+     (prog1 'treesit
+       (unless (fboundp 'python-ts-mode) (autoload #'python-ts-mode "treesit" nil t))
+       (unless (fboundp 'js-ts-mode) (autoload #'js-ts-mode "treesit" nil t))
+       (add-to-list 'major-mode-remap-alist '(python-mode . python-ts-mode))
+       (add-to-list 'major-mode-remap-alist '(js-mode . js-ts-mode))
+       (add-to-list 'major-mode-remap-alist '(js2-mode . js-ts-mode))))))
+
+(defvar major-mode-remap-alist)
+
+(cort-deftest-with-equal leaf/mode-remap-runtime
+  '(((let ((major-mode-remap-alist nil))
+       (leaf python-ts-mode
+         :mode-remap (python-mode . python-ts-mode))
+       major-mode-remap-alist)
+     '((python-mode . python-ts-mode)))))
 
 (cort-deftest-with-macroexpand leaf/interpreter
   '(
@@ -1832,6 +2203,42 @@ Example:
        (unless (fboundp 'leaf-pairp) (autoload #'leaf-pairp "leaf" nil t))
        (unless (fboundp 'leaf-plist-get) (autoload #'leaf-plist-get "leaf" nil t))
        (unless (fboundp 'leaf-insert-list-after) (autoload #'leaf-insert-list-after "leaf" nil t))))))
+
+(cort-deftest-with-macroexpand leaf/autoload
+  '(
+    ;; single symbol creates non-interactive autoload and triggers :leaf-defer
+    ((leaf leaf
+       :autoload leaf-pairp
+       :config (leaf-init))
+     (prog1 'leaf
+       (unless (fboundp 'leaf-pairp) (autoload #'leaf-pairp "leaf"))
+       (eval-after-load 'leaf
+         '(progn
+            (leaf-init)))))
+
+    ;; multiple and nested symbols
+    ((leaf leaf
+       :autoload leaf-pairp (leaf-plist-get leaf-flatten))
+     (prog1 'leaf
+       (unless (fboundp 'leaf-pairp) (autoload #'leaf-pairp "leaf"))
+       (unless (fboundp 'leaf-plist-get) (autoload #'leaf-plist-get "leaf"))
+       (unless (fboundp 'leaf-flatten) (autoload #'leaf-flatten "leaf"))))
+
+    ;; :commands takes precedence over :autoload for the same symbol
+    ((leaf leaf
+       :commands leaf-cmd
+       :autoload leaf-cmd leaf-helper)
+     (prog1 'leaf
+       (unless (fboundp 'leaf-cmd) (autoload #'leaf-cmd "leaf" nil t))
+       (unless (fboundp 'leaf-helper) (autoload #'leaf-helper "leaf"))))))
+
+(cort-deftest-with-macroexpand-let leaf/autoload-defun
+    ((leaf-expand-leaf-defun t))
+  '(((leaf leaf
+       :autoload leaf-pairp)
+     (prog1 'leaf
+       (unless (fboundp 'leaf-pairp) (autoload #'leaf-pairp "leaf"))
+       (declare-function leaf-pairp "leaf")))))
 
 (cort-deftest-with-macroexpand leaf/pre-setq
   '(
@@ -2445,7 +2852,185 @@ Example:
               (error
                (display-warning 'leaf
                                 (format "In `macrostep' block, failed to :package of `macrostep'.  Error msg: %s"
+                                        (error-message-string err))))))))))
+
+    ;; Pin to an archive specified as a symbol, string, keyword, or quoted symbol.
+    ((leaf-handler-package hoge hoge melpa-stable)
+     (progn
+       (unless (boundp 'package-pinned-packages)
+         (setq package-pinned-packages nil))
+       (add-to-list 'package-pinned-packages '(hoge . "melpa-stable"))
+       (leaf-safe-push 'hoge package-selected-packages 'no-dup)
+       (unless (package-installed-p 'hoge)
+         (when (and (bound-and-true-p package-archive-contents)
+                    (fboundp 'package-read-all-archive-contents))
+           (package-read-all-archive-contents))
+         (unless (assoc 'hoge package-archive-contents)
+           (package-refresh-contents))
+         (condition-case _err
+             (package-install 'hoge)
+           (error
+            (package-refresh-contents)
+            (condition-case err
+                (package-install 'hoge)
+              (error
+               (display-warning 'leaf
+                                (format "In `hoge' block, failed to :package of `hoge'.  Error msg: %s"
+                                        (error-message-string err))))))))))
+
+    ((leaf-handler-package hoge hoge "melpa-stable")
+     (progn
+       (unless (boundp 'package-pinned-packages)
+         (setq package-pinned-packages nil))
+       (add-to-list 'package-pinned-packages '(hoge . "melpa-stable"))
+       (leaf-safe-push 'hoge package-selected-packages 'no-dup)
+       (unless (package-installed-p 'hoge)
+         (when (and (bound-and-true-p package-archive-contents)
+                    (fboundp 'package-read-all-archive-contents))
+           (package-read-all-archive-contents))
+         (unless (assoc 'hoge package-archive-contents)
+           (package-refresh-contents))
+         (condition-case _err
+             (package-install 'hoge)
+           (error
+            (package-refresh-contents)
+            (condition-case err
+                (package-install 'hoge)
+              (error
+               (display-warning 'leaf
+                                (format "In `hoge' block, failed to :package of `hoge'.  Error msg: %s"
+                                        (error-message-string err))))))))))
+
+    ((leaf-handler-package hoge hoge :melpa-stable)
+     (progn
+       (unless (boundp 'package-pinned-packages)
+         (setq package-pinned-packages nil))
+       (add-to-list 'package-pinned-packages '(hoge . "melpa-stable"))
+       (leaf-safe-push 'hoge package-selected-packages 'no-dup)
+       (unless (package-installed-p 'hoge)
+         (when (and (bound-and-true-p package-archive-contents)
+                    (fboundp 'package-read-all-archive-contents))
+           (package-read-all-archive-contents))
+         (unless (assoc 'hoge package-archive-contents)
+           (package-refresh-contents))
+         (condition-case _err
+             (package-install 'hoge)
+           (error
+            (package-refresh-contents)
+            (condition-case err
+                (package-install 'hoge)
+              (error
+               (display-warning 'leaf
+                                (format "In `hoge' block, failed to :package of `hoge'.  Error msg: %s"
+                                        (error-message-string err))))))))))
+
+    ((leaf-handler-package hoge hoge 'melpa-stable)
+     (progn
+       (unless (boundp 'package-pinned-packages)
+         (setq package-pinned-packages nil))
+       (add-to-list 'package-pinned-packages '(hoge . "melpa-stable"))
+       (leaf-safe-push 'hoge package-selected-packages 'no-dup)
+       (unless (package-installed-p 'hoge)
+         (when (and (bound-and-true-p package-archive-contents)
+                    (fboundp 'package-read-all-archive-contents))
+           (package-read-all-archive-contents))
+         (unless (assoc 'hoge package-archive-contents)
+           (package-refresh-contents))
+         (condition-case _err
+             (package-install 'hoge)
+           (error
+            (package-refresh-contents)
+            (condition-case err
+                (package-install 'hoge)
+              (error
+               (display-warning 'leaf
+                                (format "In `hoge' block, failed to :package of `hoge'.  Error msg: %s"
                                         (error-message-string err))))))))))))
+
+(cort-deftest-with-macroexpand-let leaf/handler-package-default-pin
+    ((leaf-options-ensure-default-pin 'melpa-stable))
+  '(((leaf-handler-package hoge hoge nil)
+     (progn
+       (unless (boundp 'package-pinned-packages)
+         (setq package-pinned-packages nil))
+       (add-to-list 'package-pinned-packages '(hoge . "melpa-stable"))
+       (leaf-safe-push 'hoge package-selected-packages 'no-dup)
+       (unless (package-installed-p 'hoge)
+         (when (and (bound-and-true-p package-archive-contents)
+                    (fboundp 'package-read-all-archive-contents))
+           (package-read-all-archive-contents))
+         (unless (assoc 'hoge package-archive-contents)
+           (package-refresh-contents))
+         (condition-case _err
+             (package-install 'hoge)
+           (error
+            (package-refresh-contents)
+            (condition-case err
+                (package-install 'hoge)
+              (error
+               (display-warning 'leaf
+                                (format "In `hoge' block, failed to :package of `hoge'.  Error msg: %s"
+                                        (error-message-string err))))))))))
+
+    ((leaf-handler-package hoge hoge gnu)
+     (progn
+       (unless (boundp 'package-pinned-packages)
+         (setq package-pinned-packages nil))
+       (add-to-list 'package-pinned-packages '(hoge . "gnu"))
+       (leaf-safe-push 'hoge package-selected-packages 'no-dup)
+       (unless (package-installed-p 'hoge)
+         (when (and (bound-and-true-p package-archive-contents)
+                    (fboundp 'package-read-all-archive-contents))
+           (package-read-all-archive-contents))
+         (unless (assoc 'hoge package-archive-contents)
+           (package-refresh-contents))
+         (condition-case _err
+             (package-install 'hoge)
+           (error
+            (package-refresh-contents)
+            (condition-case err
+                (package-install 'hoge)
+              (error
+               (display-warning 'leaf
+                                (format "In `hoge' block, failed to :package of `hoge'.  Error msg: %s"
+                                        (error-message-string err))))))))))))
+
+(defvar package-pinned-packages)
+(defvar package-selected-packages)
+(defvar package-archive-contents)
+
+(when (version<= "24.3" emacs-version)
+  (require 'cl-lib)
+  (require 'package)
+  (cort-deftest-with-equal leaf/handler-package-pin-runtime
+    '(((let ((package-pinned-packages nil)
+             (package-selected-packages nil)
+             (package-archive-contents '((hoge . old)))
+             (read-count 0)
+             (installed nil))
+         (cl-letf (((symbol-function 'package-installed-p)
+                    (lambda (pkg) (memq pkg installed)))
+                   ((symbol-function 'package-read-all-archive-contents)
+                    (lambda ()
+                      (setq read-count (1+ read-count))
+                      (setq package-archive-contents
+                            (list (cons 'hoge (cdr (assoc 'hoge package-pinned-packages)))))))
+                   ((symbol-function 'package-refresh-contents)
+                    (lambda () (error "Unexpected network refresh")))
+                   ((symbol-function 'package-install)
+                    (lambda (pkg) (push pkg installed))))
+           (leaf hoge :ensure (t . melpa-stable))
+           (leaf hoge :ensure (t . melpa-stable)))
+         (list package-pinned-packages
+               package-selected-packages
+               package-archive-contents
+               read-count
+               installed))
+       '(((hoge . "melpa-stable"))
+         (hoge)
+         ((hoge . "melpa-stable"))
+         1
+         (hoge))))))
 
 (defvar leaf-test-mode-map nil)
 (defvar leaf-test-prefix-map nil)
@@ -2525,11 +3110,77 @@ Example:
                             feature)
                         (apply original-require feature args)))))
            (funcall configure))
+         (define-key leaf-test-prefix-map "y" 'forward-char)
          (list load-count
                (lookup-key global-map [f6 ?x])
+               (lookup-key global-map [f6 ?y])
                (lookup-key leaf-key-override-global-map [f7 ?x])
                (mapcar (lambda (entry) (nth 2 entry)) leaf-key-bindlist)))
-       '(2 ignore ignore (leaf-test-prefix-map leaf-test-prefix-map))))))
+       '(2 ignore forward-char ignore (leaf-test-prefix-map leaf-test-prefix-map)))
+
+      ((let* ((leaf-expand-minimally t)
+              (leaf-test-mode-map (make-sparse-keymap))
+              (leaf-test-prefix-map (make-sparse-keymap))
+              (leaf-key-bindlist nil))
+         (define-key leaf-test-prefix-map "z" 'ignore)
+         (leaf-key-bind-keymap "a" leaf-test-prefix-map 'leaf-test-mode-map 'nil)
+         (leaf-key-bind-keymap "b" leaf-test-prefix-map 'leaf-test-mode-map nil)
+         (list (lookup-key leaf-test-mode-map "az")
+               (lookup-key leaf-test-mode-map "bz")
+               (mapcar (lambda (entry) (nth 2 entry)) leaf-key-bindlist)))
+       '(ignore ignore (leaf-test-prefix-map leaf-test-prefix-map))))))
+
+(cort-deftest-with-macroexpand leaf/leaf-key-bind-keymap
+  '(((leaf-key-bind-keymap "a" cccc 'map nil)
+     (progn
+       (leaf-key--bind "a" (symbol-value 'cccc) map 'map nil 'cccc)))
+
+    ((leaf-key-bind-keymap "a" cccc 'map 'nil)
+     (progn
+       (leaf-key--bind "a" (symbol-value 'cccc) map 'map nil 'cccc)))
+
+    ((leaf-key-bind-keymap "a" cccc 'map 'pkg)
+     (progn
+       (require 'pkg)
+       (leaf-key--bind "a" (symbol-value 'cccc) map 'map nil 'cccc)))
+
+    ((leaf-key-bind-keymap* "C-c p" project-prefix-map 'project)
+     (leaf-key-bind-keymap "C-c p" project-prefix-map 'leaf-key-override-global-map 'project))
+
+    ((leaf-keys ((some-map :package pkg ("key" . kmap))) nil 'bind-keymap nil)
+     (eval-after-load 'pkg
+       '(progn
+          (leaf-key-bind-keymap "key" kmap 'some-map nil))))
+
+    ((leaf-keys-bind-keymap
+      ((dired-mode-map :package dired ("r" . dired-filter-mark-map)))
+      nil 'dired-filter)
+     (leaf-keys
+      ((dired-mode-map :package dired ("r" . dired-filter-mark-map)))
+      nil 'bind-keymap 'dired-filter))
+
+    ((leaf-keys
+      ((dired-mode-map :package dired ("r" . dired-filter-mark-map)))
+      nil 'bind-keymap 'dired-filter)
+     (eval-after-load 'dired
+       '(progn
+          (leaf-key-bind-keymap "r" dired-filter-mark-map 'dired-mode-map 'dired-filter))))))
+
+(cort-deftest-with-equal leaf/leaf-expand
+  '(((unwind-protect
+         (with-temp-buffer
+           (insert "(leaf foo :config (bar))")
+           (goto-char (point-min))
+           (leaf-expand)
+           (leaf-expand)
+           (with-current-buffer leaf-expand-buffer-name
+             (list major-mode
+                   buffer-read-only
+                   (key-binding "q")
+                   (and (string-match-p "(prog1 'foo" (buffer-string)) t))))
+       (when (get-buffer leaf-expand-buffer-name)
+         (kill-buffer leaf-expand-buffer-name)))
+     '(emacs-lisp-mode t View-quit t))))
 
 ;; required `tabulated-list'
 ;; there are only tested running (leaf-key-describe-bindings) with no error
@@ -2699,7 +3350,70 @@ Example:
        '(progn
           (leaf-key (vector 'key-chord 105 106) #'undo 'go-mode-map)
           (leaf-key "C-c C-n" #'go-run 'go-mode-map)
-          (leaf-key "C-c ." #'go-test-current-test 'go-mode-map))))))
+          (leaf-key "C-c ." #'go-test-current-test 'go-mode-map))))
+
+    ((leaf-keys ((evil-normal-state-map evil-visual-state-map
+                  :package evil
+                  ("<leader>f" . find-file))))
+     (progn
+       (eval-after-load 'evil
+         '(progn
+            (leaf-key "<leader>f" #'find-file 'evil-normal-state-map)))
+       (eval-after-load 'evil
+         '(progn
+            (leaf-key "<leader>f" #'find-file 'evil-visual-state-map)))))
+
+    ((leaf-keys ((:map1 :map2
+                  ("C-c a" . cmd-a)
+                  ("C-c b" . cmd-b))))
+     (progn
+       (progn
+         (leaf-key "C-c a" #'cmd-a 'map1)
+         (leaf-key "C-c b" #'cmd-b 'map1))
+       (progn
+         (leaf-key "C-c a" #'cmd-a 'map2)
+         (leaf-key "C-c b" #'cmd-b 'map2))))
+
+    ((leaf-keys ((some-map :package nil ("C-w" . bar))))
+     (progn
+       (leaf-key "C-w" #'bar 'some-map)))
+
+    ((leaf vertico
+       :bind
+       ((evil-normal-state-map evil-visual-state-map
+         :package evil
+         ("<leader>f" . find-file))))
+     (prog1 'vertico
+       (unless (fboundp 'find-file) (autoload #'find-file "vertico" nil t))
+       (leaf-keys
+        ((evil-normal-state-map :package evil ("<leader>f" . find-file))
+         (evil-visual-state-map :package evil ("<leader>f" . find-file))))))
+
+    ((leaf projectile
+       :bind-keymap
+       ((map-a map-b
+         :package pkg
+         ("C-c p" . projectile-command-map))))
+     (prog1 'projectile
+       (leaf-keys-bind-keymap
+        ((map-a :package pkg ("C-c p" . projectile-command-map))
+         (map-b :package pkg ("C-c p" . projectile-command-map)))
+        nil 'projectile)))))
+
+(cort-deftest-with-macroexpand-let leaf/leaf-keys-multi-keymap-defvar
+    ((leaf-expand-leaf-defvar t))
+  '(((leaf vertico
+       :bind
+       ((evil-normal-state-map evil-visual-state-map
+         :package evil
+         ("<leader>f" . find-file))))
+     (prog1 'vertico
+       (unless (fboundp 'find-file) (autoload #'find-file "vertico" nil t))
+       (defvar evil-normal-state-map)
+       (defvar evil-visual-state-map)
+       (leaf-keys
+        ((evil-normal-state-map :package evil ("<leader>f" . find-file))
+         (evil-visual-state-map :package evil ("<leader>f" . find-file))))))))
 
 (cort-deftest-with-equal leaf/leaf-keys-dryrun
   '(((leaf-keys ("C-M-i" . flyspell-correct-wrapper) flyspell)
