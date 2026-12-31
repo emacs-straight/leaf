@@ -1062,7 +1062,7 @@ If DRYRUN-NAME is non-nil, return the binding forms and autoloads."
 
 ;;; leaf-repeat-map
 
-(defun leaf-repeat--add-continue (sym map)
+(defsubst leaf-repeat--add-continue (sym map)
   "Add MAP to SYM's `repeat-continue' property unless already enabled."
   (let ((cur (get sym 'repeat-continue)))
     (cond
@@ -1557,7 +1557,7 @@ EXAMPLE:
 (defun leaf-normalize-plist (plist &optional mergep evalp)
   "Given a pseudo-PLIST, return PLIST.
 If MERGEP is t, return well-formed PLIST.
-If EVALP is t, \=`eval\=' each element which have \=`quote\=' or \=`backquote\='.
+If EVALP is t, evaluate quoted and backquoted elements.
 
 EXAMPLE:
   (leaf-normalize-plist
